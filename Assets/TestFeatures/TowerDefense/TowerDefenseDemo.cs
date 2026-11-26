@@ -2,6 +2,9 @@ using UnityEngine;
 
 public sealed class TowerDefenseDemo : MonoBehaviour
 {
+    [SerializeField, Min(0), InspectorName("敌人数量"), Tooltip("开局生成的敌人总数，敌人被击败后会重生。")]
+    private int enemyCount = 12;
+
     private const int HalfWidth = 8;
     private const int HalfDepth = 6;
     private const int MaxHealth = 3;
@@ -19,7 +22,7 @@ public sealed class TowerDefenseDemo : MonoBehaviour
     private static readonly Color Cyan = new Color(0.20f, 0.93f, 0.87f);
     private static readonly Color Coral = new Color(1f, 0.32f, 0.18f);
     private readonly Tower[] towers = new Tower[TowerCells.Length];
-    private readonly Enemy[] enemies = new Enemy[12];
+    private Enemy[] enemies;
     private MaterialPropertyBlock paint;
 
     private sealed class Tower
@@ -60,6 +63,7 @@ public sealed class TowerDefenseDemo : MonoBehaviour
             towers[i] = new Tower { head = head, beam = beam };
         }
 
+        enemies = new Enemy[Mathf.Max(0, enemyCount)];
         for (int i = 0; i < enemies.Length; i++)
         {
             Transform body = Part("敌人 " + (i + 1), PrimitiveType.Capsule, transform,
