@@ -1,0 +1,6 @@
+{
+    "name": "DotsInstancing",
+    "rootNamespace": "DotsInstancing",
+    "references": ["Unity.Burst", "Unity.Collections", "Unity.Mathematics", "Unity.Entities", "Unity.Transforms", "Unity.Physics"],
+    "allowUnsafeCode": true
+}
