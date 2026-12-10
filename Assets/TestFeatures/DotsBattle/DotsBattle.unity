@@ -353,9 +353,14 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   sourceMaterial: {fileID: 10303, guid: 0000000000000000f000000000000000, type: 0}
-  meleePerTeam: 2000
-  rangedPerTeam: 2000
+  bodyContactShader: {fileID: 7200000, guid: f05d41082adb4ce5aa621e7145da21ef, type: 3}
+  useGpuContacts: 0
+  meleePerTeam: 500
+  rangedPerTeam: 1500
   useSpatialGrid: 1
+  useFrameSlicing: 1
+  updateFrameInterval: 4
+  allowUnitDeath: 1
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0

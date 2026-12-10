@@ -36,6 +36,7 @@ namespace DotsBattle
     [BurstCompile]
     partial struct FighterJob : IJobEntity
     {
+        public BattleFrame Frame;
         [ReadOnly] public NativeArray<TargetPose> Targets;
         [ReadOnly] public BattleGrid Grid;
         public bool UseGrid;
@@ -50,28 +51,32 @@ namespace DotsBattle
         {
             if (!life.isLive) return;
             cooldown.Remaining = math.max(0, cooldown.Remaining - Delta);
-            int nearest = Grid.FindNearest(Targets, position.Value, squad.Id, UseGrid, out float best);
-            if (nearest < 0)
+            UnitEntity attackTarget = UnitEntity.Null;
+            if (Frame.UpdateInterval == 1 || entity.Index % Frame.UpdateInterval == Frame.UpdateIndex)
             {
-                Move(ref position, ref motion, float2.zero);
-                return;
+                motion.RemainingApproach = 0;
+                int nearest = Grid.FindNearest(Targets, position.Value, squad.Id, UseGrid, out float best);
+                if (nearest >= 0)
+                {
+                    var enemy = Targets[nearest];
+                    float distance = math.sqrt(best);
+                    velocity.Direction = math.normalizesafe(enemy.Position - position.Value, velocity.Direction);
+                    if (distance > range.Value + 0.001f)
+                        motion.RemainingApproach = distance - range.Value;
+                    else
+                        attackTarget = enemy.Entity;
+                }
             }
 
-            var enemy = Targets[nearest];
-            float distance = math.sqrt(best);
-            velocity.Direction = math.normalizesafe(enemy.Position - position.Value, velocity.Direction);
-            if (distance > range.Value + 0.001f)
-            {
-                float speed = math.min(velocity.Speed, (distance - range.Value) / Delta);
-                Move(ref position, ref motion, velocity.Direction * speed);
-                return;
-            }
-            Move(ref position, ref motion, float2.zero);
-            if (cooldown.Remaining > 0) return;
+            float speed = math.min(velocity.Speed, motion.RemainingApproach / Delta);
+            Move(ref position, ref motion, velocity.Direction * speed);
+            float advance = math.max(0, math.dot(motion.LinearVelocity, velocity.Direction)) * Delta;
+            motion.RemainingApproach = math.max(0, motion.RemainingApproach - advance);
+            if (attackTarget == UnitEntity.Null || cooldown.Remaining > 0) return;
             cooldown.Remaining = cooldown.Interval;
             if (!RangedUnits.HasComponent(entity))
             {
-                Commands.AppendToBuffer(key, enemy.Entity, new IncomingHit { Amount = damage.Amount });
+                Commands.AppendToBuffer(key, attackTarget, new IncomingHit { Amount = damage.Amount });
                 return;
             }
 
@@ -185,15 +190,18 @@ namespace DotsBattle
     [BurstCompile]
     partial struct LifeJob : IJobEntity
     {
+        public int MinimumHp;
+
         void Execute(ref Life life, ref DynamicBuffer<IncomingHit> hits)
         {
-            foreach (var hit in hits) ApplyDamage(ref life, hit.Amount);
+            foreach (var hit in hits) ApplyDamage(ref life, hit.Amount, MinimumHp);
             hits.Clear();
         }
 
-        internal static void ApplyDamage(ref Life life, int amount)
+        internal static void ApplyDamage(ref Life life, int amount, int minimumHp = 0)
         {
-            life.hp = math.max(0, life.hp - amount);
+            if (!life.isLive) return;
+            life.hp = math.max(minimumHp, life.hp - amount);
             life.isLive = life.hp > 0;
         }
     }

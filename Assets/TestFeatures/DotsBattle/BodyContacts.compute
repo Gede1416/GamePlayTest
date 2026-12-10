@@ -1,0 +1,68 @@
+#pragma kernel SolveContacts
+
+// xy 为朝向，zw 为局部半尺寸；负半尺寸表示已阵亡。
+StructuredBuffer<float4> _Shapes;
+// xy 为位置，zw 为速度。每轮读同一快照，每个线程只写自己。
+StructuredBuffer<float4> _Input;
+RWStructuredBuffer<float4> _Output;
+uint _Count;
+
+float2 RightAxis(float2 forward)
+{
+    return float2(forward.y, -forward.x);
+}
+
+float2 BoundsHalf(float4 shape)
+{
+    return abs(shape.yx) * shape.z + abs(shape.xy) * shape.w;
+}
+
+[numthreads(64, 1, 1)]
+void SolveContacts(uint3 id : SV_DispatchThreadID)
+{
+    uint i = id.x;
+    if (i >= _Count) return;
+    float4 self = _Input[i];
+    float4 shape = _Shapes[i];
+    if (shape.z < 0)
+    {
+        _Output[i] = self;
+        return;
+    }
+
+    float2 bounds = BoundsHalf(shape);
+    float4 correction = 0;
+    uint contacts = 0;
+    for (uint j = 0; j < _Count; j++)
+    {
+        float4 otherShape = _Shapes[j];
+        if (j == i || otherShape.z < 0) continue;
+        float4 other = _Input[j];
+        float2 delta = other.xy - self.xy;
+        if (any(abs(delta) > bounds + BoundsHalf(otherShape))) continue;
+
+        // 双方按相同的下标顺序选轴，保证中心重合、穿透深度相等时方向也相反。
+        bool first = i < j;
+        float4 a = first ? shape : otherShape;
+        float4 b = first ? otherShape : shape;
+        float2 offset = first ? delta : -delta;
+        float2 rightA = RightAxis(a.xy), rightB = RightAxis(b.xy);
+        float c = abs(dot(a.xy, b.xy)), s = abs(dot(rightA, b.xy));
+        float4 centers = float4(dot(offset, rightA), dot(offset, a.xy), dot(offset, rightB), dot(offset, b.xy));
+        float4 depths = float4(a.zw + c * b.zw + s * b.wz, b.zw + c * a.zw + s * a.wz) - abs(centers);
+        float depth = min(min(depths.x, depths.y), min(depths.z, depths.w));
+        if (depth < 0) continue;
+        float2 normal;
+        if (depth == depths.x) normal = centers.x < 0 ? -rightA : rightA;
+        else if (depth == depths.y) normal = centers.y < 0 ? -a.xy : a.xy;
+        else if (depth == depths.z) normal = centers.z < 0 ? -rightB : rightB;
+        else normal = centers.w < 0 ? -b.xy : b.xy;
+        if (!first) normal = -normal;
+        float closing = dot(self.zw - other.zw, normal);
+        if (depth <= 0.0001 && closing <= 0.0001) continue;
+        correction -= 0.5 * float4(normal * depth, normal * max(0, closing));
+        contacts++;
+    }
+    // 并行解算时对多点接触取平均，避免拥挤时叠加过量修正。
+    _Output[i] = self + correction / max(1u, contacts);
+}

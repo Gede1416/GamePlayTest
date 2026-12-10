@@ -10,9 +10,14 @@ namespace DotsBattle
     public sealed class DotsBattleDemo : MonoBehaviour
     {
         [SerializeField] Material sourceMaterial;
+        [SerializeField] ComputeShader bodyContactShader;
+        [SerializeField, Tooltip("使用 GPU 计算单位推挤；关闭后可对照 CPU 耗时")] bool useGpuContacts = true;
         [SerializeField, Min(0), Tooltip("每个队伍启用时生成的近战单位数")] int meleePerTeam = 100;
         [SerializeField, Min(0), Tooltip("每个队伍启用时生成的远程单位数")] int rangedPerTeam = 100;
         [SerializeField, Tooltip("按区域寻敌并筛选碰撞候选，播放中切换于下一物理步生效")] bool useSpatialGrid = true;
+        [SerializeField, Tooltip("每个物理步只让一组单位寻敌和决定攻击")] bool useFrameSlicing;
+        [SerializeField, Min(1), Tooltip("分组数量，也是同一单位两次决策间隔的物理帧数")] int updateFrameInterval = 4;
+        [SerializeField, Tooltip("允许单位阵亡。关闭时，存活单位受到伤害后至少保留 1 点生命")] bool allowUnitDeath = true;
         const int FormationWidth = 20;
         const float RowSpacing = 0.75f;
         const int MaxInstancesPerDraw = 1023;
@@ -31,6 +36,7 @@ namespace DotsBattle
             world = new World("DOTS Battle");
             var em = world.EntityManager;
             battle = world.GetOrCreateSystemManaged<BattleSystem>();
+            battle.ContactShader = bodyContactShader;
             units = em.CreateEntityQuery(typeof(Life));
             bullets = em.CreateEntityQuery(typeof(Bullet));
             int meleeRows = Mathf.CeilToInt(meleePerTeam / (float)FormationWidth);
@@ -49,6 +55,9 @@ namespace DotsBattle
         {
             world.SetTime(new TimeData(Time.fixedTimeAsDouble, Time.fixedDeltaTime));
             battle.UseSpatialGrid = useSpatialGrid;
+            battle.UseGpuContacts = useGpuContacts;
+            battle.UpdateFrameInterval = useFrameSlicing ? updateFrameInterval : 1;
+            battle.AllowUnitDeath = allowUnitDeath;
             battle.Update();
         }
 
