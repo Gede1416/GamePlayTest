@@ -4,7 +4,7 @@ namespace BoidsComparison
 {
     public sealed class GpuBoidsDemo : MonoBehaviour
     {
-        [SerializeField, Min(1), Tooltip("重新启用场景组件后生效")] int count = 512;
+        [SerializeField, Min(1), Tooltip("重新启用场景组件后生效")] int count = 40000;
         [SerializeField] ComputeShader simulation;
         [SerializeField] Shader drawShader;
         [SerializeField, Range(0, 6), Tooltip("远离过近的邻居")] float separationWeight = 3f;
@@ -29,11 +29,14 @@ namespace BoidsComparison
             }
             mesh = BoidDisplay.CreateArrow();
             material = new Material(drawShader) { enableInstancing = true };
+
             kernel = simulation.FindKernel("Step");
             simulation.GetKernelThreadGroupSizes(kernel, out uint threads, out _, out _);
             groups = Mathf.CeilToInt(count / (float)threads);
+            
             current = new ComputeBuffer(count, 4 * sizeof(float));
             next = new ComputeBuffer(count, 4 * sizeof(float));
+
             current.SetData(BoidSample.Create(count));
         }
 

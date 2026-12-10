@@ -352,7 +352,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 13d39b77a8f641a4912eeec01fe54305, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  count: 750
+  count: 400
   boidMaterial: {fileID: 10303, guid: 0000000000000000f000000000000000, type: 0}
   separationWeight: 3
   alignmentWeight: 1

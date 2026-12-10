@@ -352,7 +352,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 532feaf912404b01ad79831cccee271d, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  count: 50000
+  count: 40000
   simulation: {fileID: 7200000, guid: 46e6fdc3308c402f99d7d20c77f32f3b, type: 3}
   drawShader: {fileID: 4800000, guid: c1c5ff6e7afe42c180507f7bad4d294f, type: 3}
   separationWeight: 3

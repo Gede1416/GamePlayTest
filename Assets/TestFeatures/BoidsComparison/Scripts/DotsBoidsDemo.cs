@@ -9,7 +9,7 @@ namespace DotsBoids
 {
     public sealed class DotsBoidsDemo : MonoBehaviour
     {
-        [SerializeField, Min(1), Tooltip("重新启用场景组件后生效")] int count = 10000;
+        [SerializeField, Min(1), Tooltip("重新启用场景组件后生效")] int count = 4000;
         [SerializeField] Material boidMaterial;
         [SerializeField, Range(0, 6), Tooltip("远离过近的邻居")] float separationWeight = 3f;
         [SerializeField, Range(0, 6), Tooltip("朝邻居的平均速度转向")] float alignmentWeight = 1f;
