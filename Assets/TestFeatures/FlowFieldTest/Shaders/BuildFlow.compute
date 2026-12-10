@@ -1,0 +1,43 @@
+#pragma kernel BuildField
+
+// 一个线程组拥有一张 32×32 的等权距离场，组间没有同步依赖。
+StructuredBuffer<int> Walls;
+StructuredBuffer<int> Goals;
+RWStructuredBuffer<int> Fields;
+groupshared int distanceA[1024];
+groupshared int distanceB[1024];
+
+[numthreads(128, 1, 1)]
+void BuildField(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
+{
+    int goal = Goals[group.x];
+    for (int initial = lane; initial < 1024; initial += 128)
+        distanceA[initial] = initial == goal ? 0 : 1025;
+    GroupMemoryBarrierWithGroupSync();
+
+    // 固定地图的上下边缘始终贯通。任一空格至多横移一格即可沿空列到达边缘，
+    // 因而任意两空格经边缘的路径不超过 2*31 + 31 + 2 步。
+    [loop]
+    for (int iteration = 0; iteration < 96; iteration++)
+    {
+        for (int cell = lane; cell < 1024; cell += 128)
+        {
+            int value = 1025;
+            if (!Walls[cell])
+            {
+                bool even = (iteration & 1) == 0;
+                value = even ? distanceA[cell] : distanceB[cell];
+                int x = cell & 31;
+                if (x > 0) value = min(value, 1 + (even ? distanceA[cell-1] : distanceB[cell-1]));
+                if (x < 31) value = min(value, 1 + (even ? distanceA[cell+1] : distanceB[cell+1]));
+                if (cell >= 32) value = min(value, 1 + (even ? distanceA[cell-32] : distanceB[cell-32]));
+                if (cell < 992) value = min(value, 1 + (even ? distanceA[cell+32] : distanceB[cell+32]));
+            }
+            if ((iteration & 1) == 0) distanceB[cell] = value;
+            else distanceA[cell] = value;
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+    for (int outputCell = lane; outputCell < 1024; outputCell += 128)
+        Fields[group.x * 1024 + outputCell] = distanceA[outputCell];
+}
