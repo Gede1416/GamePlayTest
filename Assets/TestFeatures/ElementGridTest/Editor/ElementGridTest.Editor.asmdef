@@ -1,0 +1,1 @@
+{"name":"ElementGridTest.Editor","references":["ElementGridTest","Unity.Entities","Unity.Collections"],"includePlatforms":["Editor"]}

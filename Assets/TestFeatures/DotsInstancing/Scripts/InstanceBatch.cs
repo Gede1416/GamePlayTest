@@ -6,6 +6,8 @@ using Unity.Mathematics;
 using UnityEngine;
 using UnityEngine.Rendering;
 
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("ElementGridTest")]
+
 namespace DotsInstancing
 {
     // 一个批次共享一张网格和一块缓冲区，矩阵与颜色各自连续存放。
@@ -59,6 +61,14 @@ namespace DotsInstancing
         }
 
         internal void BeginFrame() => WrittenBytes = 0;
+
+        internal void WriteColors(NativeArray<float4> colors)
+        {
+            int offset = (1 + count) * 4;
+            var target = buffer.LockBufferForWrite<float4>(offset, count);
+            target.CopyFrom(colors);
+            buffer.UnlockBufferAfterWrite<float4>(count);
+        }
 
         public void Dispose()
         {
