@@ -1,0 +1,6 @@
+{
+    "name": "FairyGUIExample",
+    "references": [
+        "FairyGUI"
+    ]
+}

@@ -1,0 +1,7 @@
+{
+    "name": "BehaviorTreeTest",
+    "references": [
+        "ReGoapTest",
+        "ReGoap"
+    ]
+}

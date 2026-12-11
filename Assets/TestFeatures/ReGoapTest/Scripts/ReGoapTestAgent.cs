@@ -16,7 +16,7 @@ public sealed class ReGoapTestAgent : IReGoapAgent<string, object>, IReGoapMemor
 
     public ReGoapState<string, object> World { get; } = ReGoapState<string, object>.Instantiate();
 
-    internal ReGoapTestAgent(string goalName, string goalFact)
+    public ReGoapTestAgent(string goalName, string goalFact)
     {
         goal = new TestGoal(goalName, goalFact);
         goals.Add(goal);
@@ -61,7 +61,7 @@ public sealed class ReGoapTestAgent : IReGoapAgent<string, object>, IReGoapMemor
     public List<IReGoapAction<string, object>> GetActionsSet() => actions;
     public ReGoapState<string, object> InstantiateNewState() => ReGoapState<string, object>.Instantiate();
 
-    internal void AddAction(string name, float cost, string[] required, string effect)
+    public void AddAction(string name, float cost, string[] required, string effect)
     {
         var action = new TestAction(name, cost, required, effect);
         actions.Add(action);

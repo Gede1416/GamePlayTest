@@ -1,0 +1,6 @@
+{
+    "name": "ReGoapTest",
+    "references": [
+        "ReGoap"
+    ]
+}

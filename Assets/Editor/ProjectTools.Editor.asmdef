@@ -1,0 +1,6 @@
+{
+    "name": "ProjectTools.Editor",
+    "includePlatforms": [
+        "Editor"
+    ]
+}

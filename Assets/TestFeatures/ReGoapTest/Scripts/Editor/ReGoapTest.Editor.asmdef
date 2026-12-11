@@ -1,0 +1,10 @@
+{
+    "name": "ReGoapTest.Editor",
+    "references": [
+        "ReGoapTest",
+        "ReGoap"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ]
+}

@@ -715,7 +715,7 @@ MonoBehaviour:
     m_PersistentCalls:
       m_Calls:
       - m_Target: {fileID: 321782084}
-        m_TargetAssemblyTypeName: BattleManager, Assembly-CSharp
+        m_TargetAssemblyTypeName: BattleManager, BattleDemo
         m_MethodName: StartBattle
         m_Mode: 1
         m_Arguments:
@@ -944,7 +944,7 @@ MonoBehaviour:
     m_PersistentCalls:
       m_Calls:
       - m_Target: {fileID: 321782084}
-        m_TargetAssemblyTypeName: BattleManager, Assembly-CSharp
+        m_TargetAssemblyTypeName: BattleManager, BattleDemo
         m_MethodName: RebuildBattle
         m_Mode: 1
         m_Arguments:

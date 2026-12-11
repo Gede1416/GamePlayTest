@@ -1,0 +1,7 @@
+{
+    "name": "BattleDemo",
+    "references": [
+        "Unity.TextMeshPro",
+        "UnityEngine.UI"
+    ]
+}

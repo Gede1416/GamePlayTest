@@ -1,0 +1,9 @@
+{
+    "name": "BehaviorTreeTest.Editor",
+    "references": [
+        "BehaviorTreeTest"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ]
+}
