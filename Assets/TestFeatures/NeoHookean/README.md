@@ -1,6 +1,8 @@
 # 用 Unity DOTS 实现新胡克软体
 
-一根长 4 的软体梁，左端固定，右端沿 X 轴拉长 35%，同时绕 X 轴扭转 120°。保持半秒后松开，观察它缩回、反向摆动，再逐渐稳定。整个过程每 6 秒重复一次。
+一根长 4 的软体梁，左端固定，右端沿 X 轴拉长 35%，同时绕 X 轴扭转 120°。保持半秒后松开，观察它缩回、反向摆动，再逐渐稳定。自动演示每 6 秒重复一次。
+
+**按 M 切换到手动模式**，按住鼠标左键拖动白色网格中的一小格。选中的四边形会变黄，松开后在重力和弹力作用下回摆。再按 M 恢复自动加载。空格暂停或继续。
 
 ![Unity 实测画面。约 1.94 秒时，蓝色左端固定，橙色右端保持拉伸和扭转，白线随材料弯曲。](Documentation~/loaded.png)
 
@@ -13,15 +15,15 @@
 
 ## 先看一帧是怎么跑的
 
-只给两端规定运动条件。梁中间的点靠相邻四面体传来的内力运动。**松开右端时，只撤销它的位置约束**，它就会和内部节点一起参与计算。这是复现回弹的关键。
+自动模式给两端规定运动条件，手动模式只固定左端。每个节点还承受重力，手动选中的自由节点额外承受鼠标拖动力。**松开右端时，只撤销它的位置约束**，它就会和内部节点一起参与计算。这是复现回弹的关键。
 
 ```text
 OnEnable      创建独立 World → 创建一根梁 → 建立表面顶点与物理节点的对应关系
 FixedUpdate   写入 0.02 秒的时间步 → 调度一次 StepJob
               └─ 重复 8 个子步，每步 0.0025 秒
                  ① 更新加载时间
-                 ② 遍历四面体，累加四个顶点的弹性力
-                 ③ 遍历节点，执行约束或积分，再清空力
+                 ② 遍历四面体，累加四个顶点的弹性力和重力
+                 ③ 遍历节点，施加自动约束或手动拖动力，积分后清空力
 LateUpdate    读取节点位置 → 更新表面、法线和包围盒 → 绘制
 OnDisable     释放 World、动态 Mesh 和运行时材质
 ```
@@ -64,12 +66,12 @@ OnDisable     释放 World、动态 Mesh 和运行时材质
 
 ## 2. 给一根梁建立体积网格
 
-先看下面三个数据结构。它们在[第 3 步的完整代码](#solver-source)开头，照抄时只需在第 3 步写一次。现在先创建 [Specimen.cs](Specimen.cs)。这里**一根梁对应一个实体**，四面体通过整数下标共享同一批节点。
+先看下面三个实体数据结构。它们在[第 3 步的完整代码](#solver-source)开头，照抄时只需在第 3 步写一次。现在先创建 [Specimen.cs](Specimen.cs)。这里**一根梁对应一个实体**，四面体通过整数下标共享同一批节点。
 
 | 数据 | 保存什么 | 在哪一步改变 |
 | --- | --- | --- |
-| `LoadCycle` | 当前周期时间，加载、松开和重启的时间点 | 每个子步推进 `Time` |
-| `DynamicBuffer<Node>` | 初始位置、当前位置、速度、合力、质量 | 建网格时分配质量，求解时更新位置和速度 |
+| `LoadCycle` | 当前周期时间，加载、松开和重启的时间点 | 自动模式推进 `Time`，手动模式保持为 0 |
+| `DynamicBuffer<Node>` | 初始位置、当前位置、速度、合力、质量、夹持或拖动起点 | 建网格时分配质量，求解时更新位置和速度 |
 | `DynamicBuffer<Tetrahedron>` | 四个节点下标、初始边矩阵的逆、初始体积 | 创建时算一次，求解时只读 |
 
 ### 2.1 先排节点
@@ -231,6 +233,10 @@ H = −V0 · P · transpose(inverse(Dm))
 
 **手算静止状态**　当 `Ds = Dm`，有 `F = I`、`J = 1`、`C = I`，所以 `P = 70I − 70I = 0`。若刚生成的梁在没有加载时自行收缩，先检查这里的 `−μ` 和矩阵列顺序。
 
+**把重力分到四个角**　上面算的是弹性内力，未变形时内力为零，重力仍然存在。密度取 1，单个四面体质量等于初始体积。每个角分到 `Gravity × V0 / 4` 的力，与建网格时分配的质量一致。共享节点会累加多个单元的贡献，不能在每个单元里重复加整个节点的重量。
+
+在 `FixedUpdate` 里把项目的 `Physics.gravity` 转到梁的局部坐标，再乘 `Gravity Scale`。默认项目重力为 `(0, -9.81, 0)`，倍率为 0.1，实际向下加速度为 0.981。整根梁质量为 9，约束前所有节点的重力之和应为 `(0, -8.829, 0)`。将倍率调为 0 可以单独检查弹性力。
+
 ### 3.2 Integrate 再更新位置
 
 所有四面体都读完同一份位置后，再遍历节点。用 `Rest.x` 判断节点属于哪一端，避免运动后丢失约束。
@@ -238,12 +244,15 @@ H = −V0 · P · transpose(inverse(Dm))
 | 节点 | 处理方式 |
 | --- | --- |
 | 左端 `Rest.x = 0` | 保持初始位置。整个周期都固定 |
-| 右端 `Rest.x = 4` 且 `Time < 2.3` | 用 `smoothstep` 把加载量从 0 推到 1。每次从初始位置绕 X 旋转，再向右平移最多 1.4，速度清零 |
-| 中间节点和松开后的右端 | 执行 `v = (v + dt · Force / Mass) · exp(−3.2 · dt)`，再执行 `x = x + dt · v` |
+| 自动模式的右端，`Rest.x = 4` 且 `Time < 2.3` | 记录重新夹持时的位置，随加载量插值到原始位置，同时绕 X 旋转并向右平移最多 1.4，速度清零 |
+| 手动模式选中的自由节点 | 目标为按下时的位置加鼠标位移。每个角通过刚度 80、最大拉力 3 的阻尼弹簧跟随，再和其他自由节点一样积分 |
+| 所有自由节点 | 执行 `v = (v + dt · Force / Mass) · exp(−3.2 · dt)`，再执行 `x = x + dt · v` |
 
-每次积分最后都要清空 `Force`，包括固定端。自由回弹由内力和阻尼决定。到 6 秒时周期时间回绕，右端重新受约束，其余节点保留状态。
+每次积分最后都要清空 `Force`，包括固定端。松开后，重力会让梁在下垂的位置附近逐渐稳定。自动模式每 6 秒重新夹持右端，切回自动模式也会从当前姿态重新开始加载。
 
 ### 3.3 把两次遍历装进 Burst 作业
+
+`LoadInput` 保存输入快照，包含局部重力、手动开关、选中格的四个节点下标和鼠标位移。入口脚本更新 `solver.Control`，系统在调度时复制给作业。没有选中格时，四个下标都是 −1。
 
 `SystemBase.OnUpdate` 调度一个 [IJobEntity](https://docs.unity3d.com/Packages/com.unity.entities@1.0/manual/iterating-data-ijobentity.html)，把返回的句柄写回 `Dependency`。`Execute` 一次处理一根梁。相邻单元会向同一个节点写力，因此这里按顺序累加，直接并行写会产生竞争。
 
@@ -269,10 +278,18 @@ namespace NeoHookean
         internal float Time;
     }
 
+    struct LoadInput
+    {
+        internal float3 Gravity;
+        internal bool Manual;
+        internal int4 Selected;
+        internal float3 Offset;
+    }
+
     [InternalBufferCapacity(0)]
     struct Node : IBufferElementData
     {
-        internal float3 Rest, Position, Velocity, Force;
+        internal float3 Rest, Position, Velocity, Force, GripOrigin;
         internal float Mass;
     }
 
@@ -287,9 +304,11 @@ namespace NeoHookean
     [DisableAutoCreation]
     partial class NeoHookeanSystem : SystemBase
     {
+        internal LoadInput Control;
+
         protected override void OnUpdate()
         {
-            Dependency = new StepJob { DeltaTime = SystemAPI.Time.DeltaTime }.Schedule(Dependency);
+            Dependency = new StepJob { DeltaTime = SystemAPI.Time.DeltaTime, Control = Control }.Schedule(Dependency);
         }
 
         // 每个实体是一块软体。相邻单元共享节点，同一块内按顺序累加内力。
@@ -299,7 +318,10 @@ namespace NeoHookean
             const float Mu = 70f;
             const float Lambda = 140f;
             const float MaxStep = 0.0025f;
+            const float DragStiffness = 80f;
+            const float MaxDragForce = 3f;
             internal float DeltaTime;
+            internal LoadInput Control;
 
             void Execute(ref LoadCycle cycle, ref DynamicBuffer<Node> nodes, in DynamicBuffer<Tetrahedron> elements)
             {
@@ -307,7 +329,7 @@ namespace NeoHookean
                 float dt = DeltaTime / count;
                 for (int step = 0; step < count; step++)
                 {
-                    cycle.Time += dt;
+                    cycle.Time = Control.Manual ? 0f : cycle.Time + dt;
                     if (cycle.Time >= LoadCycle.Period) cycle.Time -= LoadCycle.Period;
                     for (int i = 0; i < elements.Length; i++)
                         Accumulate(nodes, elements[i]);
@@ -315,7 +337,7 @@ namespace NeoHookean
                 }
             }
 
-            static void Accumulate(DynamicBuffer<Node> nodes, Tetrahedron tet)
+            void Accumulate(DynamicBuffer<Node> nodes, Tetrahedron tet)
             {
                 ref Node a = ref nodes.ElementAt(tet.Nodes.x);
                 ref Node b = ref nodes.ElementAt(tet.Nodes.y);
@@ -334,9 +356,16 @@ namespace NeoHookean
                 c.Force += force.c1;
                 d.Force += force.c2;
                 a.Force -= force.c0 + force.c1 + force.c2;
+
+                // 与建网格时的质量分配一致，每个单元只贡献一次自身的重量。
+                float3 weight = Control.Gravity * (tet.Volume * 0.25f);
+                a.Force += weight;
+                b.Force += weight;
+                c.Force += weight;
+                d.Force += weight;
             }
 
-            static void Integrate(DynamicBuffer<Node> nodes, float time, float dt)
+            void Integrate(DynamicBuffer<Node> nodes, float time, float dt)
             {
                 float load = math.smoothstep(0f, LoadCycle.Ramp, time);
                 quaternion twist = quaternion.RotateX(math.radians(120f) * load);
@@ -345,14 +374,24 @@ namespace NeoHookean
                 {
                     ref Node node = ref nodes.ElementAt(i);
                     // 左端固定，右端拉伸并扭转。松开后右端也参与自由振动。
-                    if (node.Rest.x == Specimen.Length && time < LoadCycle.Release)
+                    if (!Control.Manual && node.Rest.x == Specimen.Length && time < LoadCycle.Release)
                     {
-                        node.Position = math.rotate(twist, node.Rest);
+                        // 从当前下垂的位置重新夹持，避免切换模式或进入下一周期时瞬移。
+                        if (time <= dt) node.GripOrigin = node.Position;
+                        node.Position = math.rotate(twist, math.lerp(node.GripOrigin, node.Rest, load));
                         node.Position.x += Specimen.Length * 0.35f * load;
                         node.Velocity = 0f;
                     }
                     else if (node.Rest.x > 0f)
                     {
+                        if (Control.Manual && math.any(Control.Selected == i))
+                        {
+                            // 四角分别跟随按下时的位置加鼠标位移，限制拉力以减少单元翻转。
+                            float3 delta = node.GripOrigin + Control.Offset - node.Position;
+                            float pull = math.min(DragStiffness * math.length(delta), MaxDragForce);
+                            node.Force += math.normalizesafe(delta) * pull
+                                - 2f * math.sqrt(DragStiffness * node.Mass) * node.Velocity;
+                        }
                         node.Velocity = (node.Velocity + dt * node.Force / node.Mass) * damping;
                         node.Position += dt * node.Velocity;
                     }
@@ -400,15 +439,15 @@ Shader "NeoHookean/DeformationGrid"
             {
                 float4 position : SV_POSITION;
                 float3 normal : TEXCOORD0;
-                float3 grid : TEXCOORD1;
+                float4 grid : TEXCOORD1;
             };
 
-            Varyings vert(float4 vertex : POSITION, float3 normal : NORMAL, float3 uv : TEXCOORD0)
+            Varyings vert(float4 vertex : POSITION, float3 normal : NORMAL, float3 uv : TEXCOORD0, float4 color : COLOR)
             {
                 Varyings o;
                 o.position = UnityObjectToClipPos(vertex);
                 o.normal = UnityObjectToWorldNormal(normal);
-                o.grid = uv;
+                o.grid = float4(uv, color.r);
                 return o;
             }
 
@@ -420,6 +459,8 @@ Shader "NeoHookean/DeformationGrid"
                 float grid = 1 - smoothstep(0.35, 1.25, min(pixels.x, pixels.y));
                 half3 base = lerp(half3(0.015, 0.22, 0.58), half3(0.015, 0.78, 0.67), i.grid.z);
                 if (i.grid.z > 0.97) base = half3(1, 0.29, 0.055);
+                // 仅选中格的两个三角形在整个面上都插值得到 1。
+                if (i.grid.w > 0.999) base = half3(1, 0.74, 0.04);
 
                 float3 n = normalize(i.normal);
                 float3 v = UNITY_MATRIX_V[2].xyz;
@@ -442,6 +483,16 @@ Shader "NeoHookean/DeformationGrid"
 
 ## 5. 用 MonoBehaviour 连接 DOTS 和相机
 
+### 5.1 从鼠标位置找到一小格
+
+1. 按下左键时，`view.ScreenPointToRay` 生成射线。把它变换到梁的局部坐标，在当前绘制的三角形中找最近的正面交点。点击空白处时不选中任何节点。
+2. 第 4 步的 `Face` 依次写入 `(a, b, c, a, c, d)`。如果命中三角形的起始下标为 `i`，用 `i - i % 6` 找到整格的起点，再取偏移 0、1、2、5。这样点在对角线任一侧都会选中同一格。
+3. 用 `surfaceNodes` 查出四个物理节点，记录各自的 `GripOrigin`。四个渲染顶点的颜色红通道设为 1。Shader 在整格内把它们插值成 1，显示黄色。
+4. 正交相机的射线相互平行，当前射线与按下时的起点之差就是屏幕平面内的位移。只对选中格的自由节点施加拉力，邻格通过共享节点和弹性内力跟随。左端边界一直固定。
+5. 松开左键、切回自动、暂停或窗口失焦时，清除选中下标和高亮。要继续拖动，需要重新按下左键。
+
+### 5.2 挂接入口脚本
+
 新建 [NeoHookeanDemo.cs](NeoHookeanDemo.cs)。场景里只需挂这一个脚本。按生命周期写时注意三处。
 
 - **初始化**　从 `new World("Neo-Hookean")` 取得自己的 `EntityManager`。创建系统、实体和网格时始终使用这个 World。
@@ -454,6 +505,7 @@ Shader "NeoHookean/DeformationGrid"
 ```csharp
 using Unity.Core;
 using Unity.Entities;
+using Unity.Mathematics;
 using UnityEngine;
 
 namespace NeoHookean
@@ -462,6 +514,8 @@ namespace NeoHookean
     {
         [SerializeField] Shader gridShader;
         [SerializeField] Camera view;
+        [SerializeField, Tooltip("手动模式下按住鼠标左键拖动一格，M 切换自动演示")] bool manualMode;
+        [SerializeField, Range(0f, 0.2f), Tooltip("项目重力的倍率。软梁默认使用十分之一重力")] float gravityScale = 0.1f;
         World world;
         NeoHookeanSystem solver;
         Entity body;
@@ -469,6 +523,10 @@ namespace NeoHookean
         Material material;
         int[] surfaceNodes;
         Vector3[] vertices;
+        int[] triangles;
+        Color32[] highlights;
+        int selectedQuad;
+        Vector3 pressOrigin;
         float cycleTime;
         bool paused;
 
@@ -481,6 +539,11 @@ namespace NeoHookean
             surface.MarkDynamic();
             surfaceNodes = Specimen.BuildSurface(surface);
             vertices = new Vector3[surfaceNodes.Length];
+            triangles = surface.triangles;
+            highlights = new Color32[vertices.Length];
+            surface.colors32 = highlights;
+            selectedQuad = -1;
+            solver.Control.Selected = new int4(-1);
             material = new Material(gridShader);
             paused = false;
         }
@@ -488,6 +551,8 @@ namespace NeoHookean
         void FixedUpdate()
         {
             if (paused) return;
+            solver.Control.Manual = manualMode;
+            solver.Control.Gravity = transform.InverseTransformDirection(Physics.gravity) * gravityScale;
             world.SetTime(new TimeData(Time.fixedTimeAsDouble, Time.fixedDeltaTime));
             solver.Update();
         }
@@ -495,6 +560,19 @@ namespace NeoHookean
         void Update()
         {
             if (Input.GetKeyDown(KeyCode.Space)) paused = !paused;
+            if (Input.GetKeyDown(KeyCode.M)) manualMode = !manualMode;
+            if (!manualMode || paused || !Input.GetMouseButton(0))
+            {
+                ReleaseQuad();
+                return;
+            }
+
+            DragQuad(view.ScreenPointToRay(Input.mousePosition), Input.GetMouseButtonDown(0));
+        }
+
+        void OnApplicationFocus(bool focused)
+        {
+            if (!focused) ReleaseQuad();
         }
 
         void LateUpdate()
@@ -513,18 +591,82 @@ namespace NeoHookean
 
         void OnGUI()
         {
-            string phase = cycleTime < LoadCycle.Ramp ? "Stretch + twist" :
+            string phase = manualMode ? "Manual    /    Left-drag a grid cell" :
+                cycleTime < LoadCycle.Ramp ? "Stretch + twist" :
                 cycleTime < LoadCycle.Release ? "Hold" : "Free recovery";
             GUI.Label(new Rect(22, 16, 360, 28), "<b>Neo-Hookean</b>    /    DOTS    +    Tetrahedral FEM");
             GUI.Label(new Rect(22, 40, 280, 28), phase);
-            GUI.Label(new Rect(22, Screen.height - 42, 200, 28), paused ? "[Space]  Resume" : "[Space]  Pause");
+            GUI.Label(new Rect(22, Screen.height - 42, 340, 28),
+                (manualMode ? "[M]  Auto" : "[M]  Manual") + (paused ? "      [Space]  Resume" : "      [Space]  Pause"));
         }
 
         void OnDisable()
         {
-            world.Dispose();
+            if (world.IsCreated) world.Dispose();
             Destroy(surface);
             Destroy(material);
+        }
+
+        void DragQuad(Ray ray, bool pressed)
+        {
+            // 正交相机的射线平行，起点之差就是平行于屏幕的拖动位移。
+            Vector3 origin = transform.InverseTransformPoint(ray.origin);
+            if (pressed)
+            {
+                ReleaseQuad();
+                selectedQuad = PickQuad(origin, transform.InverseTransformVector(ray.direction));
+                if (selectedQuad < 0) return;
+
+                pressOrigin = origin;
+                var nodes = world.EntityManager.GetBuffer<Node>(body);
+                // Face 每格生成两个三角形 (a,b,c)、(a,c,d)。
+                for (int i = 0; i < 4; i++)
+                {
+                    int vertex = triangles[selectedQuad + (i == 3 ? 5 : i)];
+                    int index = surfaceNodes[vertex];
+                    solver.Control.Selected[i] = index;
+                    nodes.ElementAt(index).GripOrigin = nodes[index].Position;
+                    highlights[vertex] = new Color32(255, 0, 0, 0);
+                }
+                surface.colors32 = highlights;
+            }
+            if (selectedQuad >= 0) solver.Control.Offset = origin - pressOrigin;
+        }
+
+        int PickQuad(Vector3 origin, Vector3 direction)
+        {
+            // 对当前绘制的三角形做射线求交，只保留最靠近相机的正面。
+            float closest = float.PositiveInfinity;
+            int quad = -1;
+            for (int i = 0; i < triangles.Length; i += 3)
+            {
+                Vector3 a = vertices[triangles[i]];
+                Vector3 ab = vertices[triangles[i + 1]] - a;
+                Vector3 ac = vertices[triangles[i + 2]] - a;
+                Vector3 p = Vector3.Cross(direction, ac);
+                float det = Vector3.Dot(ab, p);
+                if (det <= 1e-7f) continue;
+                Vector3 fromA = origin - a;
+                float u = Vector3.Dot(fromA, p);
+                if (u < 0f || u > det) continue;
+                Vector3 q = Vector3.Cross(fromA, ab);
+                float v = Vector3.Dot(direction, q);
+                if (v < 0f || u + v > det) continue;
+                float distance = Vector3.Dot(ac, q) / det;
+                if (distance < 0f || distance >= closest) continue;
+                closest = distance;
+                quad = i - i % 6;
+            }
+            return quad;
+        }
+
+        void ReleaseQuad()
+        {
+            if (selectedQuad < 0) return;
+            selectedQuad = -1;
+            solver.Control.Selected = new int4(-1);
+            System.Array.Clear(highlights, 0, highlights.Length);
+            surface.colors32 = highlights;
         }
     }
 }
@@ -532,7 +674,7 @@ namespace NeoHookean
 
 </details>
 
-**检查**　等待 Unity 编译完成。在第 6 步挂上入口组件后，Inspector 应当显示 `Grid Shader` 和 `View` 两个字段。若暂时只想检查静态形状，可以把 `OnEnable` 末尾改成 `paused = true;`，按空格再开始。验证后恢复为 `false`。
+**检查**　等待 Unity 编译完成。在第 6 步挂上入口组件后，Inspector 应当显示 `Grid Shader`、`View`、`Manual Mode` 和 `Gravity Scale`。若暂时只想检查静态形状，可以把 `OnEnable` 末尾改成 `paused = true;`，按空格再开始。验证后恢复为 `false`。
 
 <a id="scene"></a>
 
@@ -553,22 +695,30 @@ namespace NeoHookean
 | Grid Shader | Project 窗口 | 第 4 步的 `DeformationGrid.shader` 文件 |
 | View | Hierarchy 窗口 | 场景中的 `Main Camera` |
 
+默认保持 **Manual Mode** 关闭，**Gravity Scale** 设为 **0.1**。勾选 Manual Mode 可在播放时直接进入手动模式。重力倍率的范围为 0 到 0.2，适用于这根软梁和当前镜头。
+
 保存场景，Game 窗口先选 **16:9**。运行时脚本会按宽高比重新设置正交相机尺寸，较窄的窗口会自动拉远。
 
 **检查**　编辑模式下只有相机和灯光图标也正常。点击 Play 后才会生成梁，Hierarchy 中不会出现 833 个节点物体。无需手工添加 Cube、MeshRenderer、Rigidbody 或 Collider。
 
 ## 7. 按时间验收
 
-点击 Game 窗口让它接收键盘输入。用**空格**暂停或继续，观察左上角的阶段名。首次播放建议盯住橙色端面的一角，第二次再看中部白线。
+点击 Game 窗口让它接收键盘输入。先用自动模式对照下表。用**空格**暂停或继续，观察左上角的阶段名。首次播放建议盯住橙色端面的一角，第二次再看中部白线。
 
 | 周期时间 | 屏幕提示 | 应看到的变化 |
 | --- | --- | --- |
-| 0 至 1.8 秒 | Stretch + twist | 蓝色端固定。橙色端的中心从 `(4, 0, 0)` 移到 `(5.4, 0, 0)`，端面同时绕梁轴转动 |
+| 0 至 1.8 秒 | Stretch + twist | 蓝色端固定。第一轮橙色端的中心从 `(4, 0, 0)` 移到 `(5.4, 0, 0)`，端面同时绕梁轴转动 |
 | 1.8 至 2.3 秒 | Hold | 右端面中心停在 `(5.4, 0, 0)`，并保持 120° 扭转。中间仍可轻微振动 |
 | 2.3 至 6 秒 | Free recovery | 右端松开，梁先缩短再回摆，振幅逐渐减小 |
 | 满 6 秒 | Stretch + twist | 开始下一轮加载 |
 
 **如何确认旋转方向**　节点 16 是右端角点，初始位置为 `(4, -0.75, -0.75)`。在 Hold 阶段，它的局部坐标应约为 `(5.4, 1.0245, -0.2745)`。若只看端面中心，扭转角度出错也可能看不出来。
+
+### 验收单格拖动
+
+![手动模式实测。选中的黄色四边形向上移动，周围的白色网格随梁弯曲。](Documentation~/drag.png)
+
+在梁下垂后按 M。按住正面靠右的一格往上拖，只有这格变黄，附近的白线应当跟着弯曲。保持按下再向侧面移动，检查选中格不会换到另一格。松开后高亮消失，梁自由回摆。点击背景、按空格暂停再继续、按 M 切回自动，均不应残留拖动力。靠近左端的格子会受到固定边界限制。
 
 ### 需要定量对照时
 
@@ -585,7 +735,7 @@ Debug.Log($"节点 {nodes.Length}，四面体 {elements.Length}，渲染顶点 {
 
 要核对角点，在 `LateUpdate` 的 `cycleTime = ...` 赋值之后打断点，条件设为 `paused && cycleTime >= 1.8f && cycleTime < 2.3f`。播放到 Hold 时按空格，在调试器里查看 `nodes[16].Position`。暂停后仍会进入 `LateUpdate`，读完记得取消断点。
 
-原版在同版本的独立 Unity 工程里连续跑了 3 个周期。每个固定步结束时检查全部四面体，采样到的 `J` 约为 `0.773～1.325`，始终为正。每轮约 5.98 秒时，离初始位置最远的节点偏差约为 `0.0073`。这些是当前网格、材料和步长的实测参考值。
+默认重力倍率 0.1 时，在同版本的独立 Unity 工程里跑 3 个自动周期，每个固定步结束时检查全部四面体。采样到的 `J` 约为 `0.761～1.319`，始终为正。每轮约 5.98 秒时，离初始位置最远的节点偏差约为 `0.79`。
 
 ## 8. 从现象定位问题
 
@@ -607,4 +757,4 @@ Debug.Log($"节点 {nodes.Length}，四面体 {elements.Length}，渲染顶点 {
 1. **单独看拉伸**。把 `math.radians(120f)` 改成 `math.radians(0f)`，保留 `0.35f`。看中间截面怎样收窄，再看松开后的纵向振动。
 2. **单独看扭转**。恢复 120°，把 `Specimen.Length * 0.35f * load` 中的 `0.35f` 改为 `0f`。保持阶段右端中心仍在 `x = 4`，角点和白线依然转动。
 
-两个实验都可以在松开后继续观察运动。此时右端已经没有指定的位置，剩余运动来自节点速度、弹性内力和阻尼。
+两个实验都可以在松开后继续观察运动。此时右端已经没有指定的位置，剩余运动来自节点速度、弹性内力、重力和阻尼。

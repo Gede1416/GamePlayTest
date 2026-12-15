@@ -1,5 +1,6 @@
 using Unity.Core;
 using Unity.Entities;
+using Unity.Mathematics;
 using UnityEngine;
 
 namespace NeoHookean
@@ -8,6 +9,8 @@ namespace NeoHookean
     {
         [SerializeField] Shader gridShader;
         [SerializeField] Camera view;
+        [SerializeField, Tooltip("手动模式下按住鼠标左键拖动一格，M 切换自动演示")] bool manualMode;
+        [SerializeField, Range(0f, 0.2f), Tooltip("项目重力的倍率。软梁默认使用十分之一重力")] float gravityScale = 0.1f;
         World world;
         NeoHookeanSystem solver;
         Entity body;
@@ -15,6 +18,10 @@ namespace NeoHookean
         Material material;
         int[] surfaceNodes;
         Vector3[] vertices;
+        int[] triangles;
+        Color32[] highlights;
+        int selectedQuad;
+        Vector3 pressOrigin;
         float cycleTime;
         bool paused;
 
@@ -27,6 +34,11 @@ namespace NeoHookean
             surface.MarkDynamic();
             surfaceNodes = Specimen.BuildSurface(surface);
             vertices = new Vector3[surfaceNodes.Length];
+            triangles = surface.triangles;
+            highlights = new Color32[vertices.Length];
+            surface.colors32 = highlights;
+            selectedQuad = -1;
+            solver.Control.Selected = new int4(-1);
             material = new Material(gridShader);
             paused = false;
         }
@@ -34,6 +46,8 @@ namespace NeoHookean
         void FixedUpdate()
         {
             if (paused) return;
+            solver.Control.Manual = manualMode;
+            solver.Control.Gravity = transform.InverseTransformDirection(Physics.gravity) * gravityScale;
             world.SetTime(new TimeData(Time.fixedTimeAsDouble, Time.fixedDeltaTime));
             solver.Update();
         }
@@ -41,6 +55,19 @@ namespace NeoHookean
         void Update()
         {
             if (Input.GetKeyDown(KeyCode.Space)) paused = !paused;
+            if (Input.GetKeyDown(KeyCode.M)) manualMode = !manualMode;
+            if (!manualMode || paused || !Input.GetMouseButton(0))
+            {
+                ReleaseQuad();
+                return;
+            }
+
+            DragQuad(view.ScreenPointToRay(Input.mousePosition), Input.GetMouseButtonDown(0));
+        }
+
+        void OnApplicationFocus(bool focused)
+        {
+            if (!focused) ReleaseQuad();
         }
 
         void LateUpdate()
@@ -59,18 +86,82 @@ namespace NeoHookean
 
         void OnGUI()
         {
-            string phase = cycleTime < LoadCycle.Ramp ? "Stretch + twist" :
+            string phase = manualMode ? "Manual    /    Left-drag a grid cell" :
+                cycleTime < LoadCycle.Ramp ? "Stretch + twist" :
                 cycleTime < LoadCycle.Release ? "Hold" : "Free recovery";
             GUI.Label(new Rect(22, 16, 360, 28), "<b>Neo-Hookean</b>    /    DOTS    +    Tetrahedral FEM");
             GUI.Label(new Rect(22, 40, 280, 28), phase);
-            GUI.Label(new Rect(22, Screen.height - 42, 200, 28), paused ? "[Space]  Resume" : "[Space]  Pause");
+            GUI.Label(new Rect(22, Screen.height - 42, 340, 28),
+                (manualMode ? "[M]  Auto" : "[M]  Manual") + (paused ? "      [Space]  Resume" : "      [Space]  Pause"));
         }
 
         void OnDisable()
         {
-            world.Dispose();
+            if (world.IsCreated) world.Dispose();
             Destroy(surface);
             Destroy(material);
+        }
+
+        void DragQuad(Ray ray, bool pressed)
+        {
+            // 正交相机的射线平行，起点之差就是平行于屏幕的拖动位移。
+            Vector3 origin = transform.InverseTransformPoint(ray.origin);
+            if (pressed)
+            {
+                ReleaseQuad();
+                selectedQuad = PickQuad(origin, transform.InverseTransformVector(ray.direction));
+                if (selectedQuad < 0) return;
+
+                pressOrigin = origin;
+                var nodes = world.EntityManager.GetBuffer<Node>(body);
+                // Face 每格生成两个三角形 (a,b,c)、(a,c,d)。
+                for (int i = 0; i < 4; i++)
+                {
+                    int vertex = triangles[selectedQuad + (i == 3 ? 5 : i)];
+                    int index = surfaceNodes[vertex];
+                    solver.Control.Selected[i] = index;
+                    nodes.ElementAt(index).GripOrigin = nodes[index].Position;
+                    highlights[vertex] = new Color32(255, 0, 0, 0);
+                }
+                surface.colors32 = highlights;
+            }
+            if (selectedQuad >= 0) solver.Control.Offset = origin - pressOrigin;
+        }
+
+        int PickQuad(Vector3 origin, Vector3 direction)
+        {
+            // 对当前绘制的三角形做射线求交，只保留最靠近相机的正面。
+            float closest = float.PositiveInfinity;
+            int quad = -1;
+            for (int i = 0; i < triangles.Length; i += 3)
+            {
+                Vector3 a = vertices[triangles[i]];
+                Vector3 ab = vertices[triangles[i + 1]] - a;
+                Vector3 ac = vertices[triangles[i + 2]] - a;
+                Vector3 p = Vector3.Cross(direction, ac);
+                float det = Vector3.Dot(ab, p);
+                if (det <= 1e-7f) continue;
+                Vector3 fromA = origin - a;
+                float u = Vector3.Dot(fromA, p);
+                if (u < 0f || u > det) continue;
+                Vector3 q = Vector3.Cross(fromA, ab);
+                float v = Vector3.Dot(direction, q);
+                if (v < 0f || u + v > det) continue;
+                float distance = Vector3.Dot(ac, q) / det;
+                if (distance < 0f || distance >= closest) continue;
+                closest = distance;
+                quad = i - i % 6;
+            }
+            return quad;
+        }
+
+        void ReleaseQuad()
+        {
+            if (selectedQuad < 0) return;
+            selectedQuad = -1;
+            solver.Control.Selected = new int4(-1);
+            System.Array.Clear(highlights, 0, highlights.Length);
+            surface.colors32 = highlights;
         }
     }
 }

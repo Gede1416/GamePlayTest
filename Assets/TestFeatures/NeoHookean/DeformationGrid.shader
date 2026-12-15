@@ -15,15 +15,15 @@ Shader "NeoHookean/DeformationGrid"
             {
                 float4 position : SV_POSITION;
                 float3 normal : TEXCOORD0;
-                float3 grid : TEXCOORD1;
+                float4 grid : TEXCOORD1;
             };
 
-            Varyings vert(float4 vertex : POSITION, float3 normal : NORMAL, float3 uv : TEXCOORD0)
+            Varyings vert(float4 vertex : POSITION, float3 normal : NORMAL, float3 uv : TEXCOORD0, float4 color : COLOR)
             {
                 Varyings o;
                 o.position = UnityObjectToClipPos(vertex);
                 o.normal = UnityObjectToWorldNormal(normal);
-                o.grid = uv;
+                o.grid = float4(uv, color.r);
                 return o;
             }
 
@@ -35,6 +35,8 @@ Shader "NeoHookean/DeformationGrid"
                 float grid = 1 - smoothstep(0.35, 1.25, min(pixels.x, pixels.y));
                 half3 base = lerp(half3(0.015, 0.22, 0.58), half3(0.015, 0.78, 0.67), i.grid.z);
                 if (i.grid.z > 0.97) base = half3(1, 0.29, 0.055);
+                // 仅选中格的两个三角形在整个面上都插值得到 1。
+                if (i.grid.w > 0.999) base = half3(1, 0.74, 0.04);
 
                 float3 n = normalize(i.normal);
                 float3 v = UNITY_MATRIX_V[2].xyz;
