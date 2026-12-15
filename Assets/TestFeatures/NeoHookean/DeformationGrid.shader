@@ -9,6 +9,8 @@ Shader "NeoHookean/DeformationGrid"
             CGPROGRAM
             #pragma vertex vert
             #pragma fragment frag
+            #pragma multi_compile_local _ GRID_INSTANCED
+            #pragma target 4.5 GRID_INSTANCED
             #include "UnityCG.cginc"
 
             struct Varyings
@@ -18,6 +20,27 @@ Shader "NeoHookean/DeformationGrid"
                 float4 grid : TEXCOORD1;
             };
 
+            #if defined(GRID_INSTANCED)
+            StructuredBuffer<uint4> _Cells;
+            StructuredBuffer<float4> _Points;
+            float4x4 _GridToWorld;
+            float _SelectedCell;
+
+            Varyings vert(float4 vertex : POSITION, uint corner : SV_VertexID, uint cell : SV_InstanceID)
+            {
+                // 一个实例取四个真实角点，弯曲后的格子可以不共面。
+                uint4 ids = _Cells[cell];
+                float4 p = _Points[ids[corner]];
+                float3 next = _Points[ids[(corner + 1) & 3]].xyz;
+                float3 prev = _Points[ids[(corner + 3) & 3]].xyz;
+                Varyings o;
+                o.position = mul(UNITY_MATRIX_VP, mul(_GridToWorld, float4(p.xyz, 1)));
+                o.normal = normalize(cross(mul((float3x3)_GridToWorld, next - p.xyz),
+                    mul((float3x3)_GridToWorld, prev - p.xyz)));
+                o.grid = float4(vertex.xy, p.w, cell == _SelectedCell ? 1 : 0);
+                return o;
+            }
+            #else
             Varyings vert(float4 vertex : POSITION, float3 normal : NORMAL, float3 uv : TEXCOORD0, float4 color : COLOR)
             {
                 Varyings o;
@@ -26,6 +49,7 @@ Shader "NeoHookean/DeformationGrid"
                 o.grid = float4(uv, color.r);
                 return o;
             }
+            #endif
 
             half4 frag(Varyings i) : SV_Target
             {

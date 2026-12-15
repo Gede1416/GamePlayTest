@@ -10,6 +10,7 @@
 
 **选一条路线开始。**
 
+- **想直接体验 GPU 版**。打开 [NeoHookeanInstanced.unity](NeoHookeanInstanced.unity) 并播放。每个白色小四边形是一个 GPU 实例，物理由 Compute Shader 求解。接线和验证见[第 10 步](#gpu)。
 - **已经有这个仓库，想自己搭场景**。从[第 6 步](#scene)开始，新建场景并复用目录里的脚本和 Shader。保留原版 [NeoHookean.unity](NeoHookean.unity) 作为对照。
 - **想从空工程手写**。从第 1 步开始。每个文件都有一份可展开的完整代码，复制时替换整个文件。C# 文件之间有依赖，第 2、3 步一起写完再让 Unity 编译。
 
@@ -758,3 +759,27 @@ Debug.Log($"节点 {nodes.Length}，四面体 {elements.Length}，渲染顶点 {
 2. **单独看扭转**。恢复 120°，把 `Specimen.Length * 0.35f * load` 中的 `0.35f` 改为 `0f`。保持阶段右端中心仍在 `x = 4`，角点和白线依然转动。
 
 两个实验都可以在松开后继续观察运动。此时右端已经没有指定的位置，剩余运动来自节点速度、弹性内力、重力和阻尼。
+
+<a id="gpu"></a>
+## 10. 把物理求解和逐格绘制放到 GPU
+
+### 搭建场景
+
+1. 保留第 1～3 步的程序集、体积网格和 DOTS 求解器。在同一目录中加入 [GpuSoftBody.cs](GpuSoftBody.cs)、[NeoHookean.compute](NeoHookean.compute) 和 [InstancedGrid.cs](InstancedGrid.cs)。Unity 计算着色器的扩展名是 `.compute`。
+2. 第 4、5 步的示例代码只包含 DOTS 版。换用仓库里的 [DeformationGrid.shader](DeformationGrid.shader) 和 [NeoHookeanDemo.cs](NeoHookeanDemo.cs)，它们同时支持两种场景。
+3. 将第 6 步的场景另存为 `NeoHookeanInstanced.unity`。保留 **Grid Shader** 和 **View**，把 `NeoHookean.compute` 拖到入口组件的 **Gpu Simulation**。将相机 X 坐标改为 `6.092547`，正交 Size 改为 `2.8`。原场景的 **Gpu Simulation** 留空。
+
+### 跟踪一次物理更新
+
+初始化时，`GpuSoftBody` 从 DOTS 读出节点和四面体，建立每个节点相邻的四面体角点列表，上传到 GPU。固定步长为 0.02 秒时，每次 `FixedUpdate` 分成 8 个子步。每个子步依次执行两个内核。
+
+1. **Accumulate** 每个线程处理一个四面体，按第 3 步的公式求新胡克弹性力，再把该单元的重力均分给四个角点。每个四面体独占四个力槽，相邻单元可以同时写入。
+2. **Integrate** 每个线程负责一个节点。自由节点沿相邻角点列表求和，再应用拖动力、阻尼并更新速度和位置。左端固定，自动加载时右端按时间拉伸和扭转。结果写回 `_Points`，供下一子步和绘制共用。
+
+`InstancedGrid` 将每格的两个三角形 `(a,b,c)` 和 `(a,c,d)` 还原成四个节点编号，存入 `_Cells`。每帧调用一次 [Graphics.RenderMeshPrimitives](https://docs.unity3d.com/2022.3/Documentation/ScriptReference/Graphics.RenderMeshPrimitives.html)。顶点着色器按 `SV_InstanceID` 找到格子，按 `SV_VertexID` 从 `_Points` 取出当前角点，因此相邻格在变形后仍然共用边界。
+
+### 验收
+
+- 播放后，左上角应显示 **GPU Compute** 和 **GPU Instancing**。表面实例数为 `2 × Width² + 4 × Columns × Width`。默认的 16 × 6 × 6 网格有 456 格，11 × 11 × 11 网格有 726 格。设备缺少计算着色器或实例化支持时，Console 会提示并回退到 DOTS 版。
+- 按 **M**，在靠近橙色端的一格内按住左键移动。格子的两个三角形应一起变黄，松手后高亮消失，梁继续回弹。按**空格**暂停或继续。
+- 只有按下鼠标时，CPU 才同步读回一次节点位置，按第 5.1 步做射线拾取。按住拖动时只更新选中的四个节点编号和位移，GPU 计算拉力。可在 `GpuSoftBody.ReadSurface` 设置断点验证读回次数。

@@ -1,0 +1,91 @@
+#pragma kernel Accumulate
+#pragma kernel Integrate
+
+struct Element
+{
+    uint4 nodes;
+    float4 inv0, inv1, inv2;
+};
+
+struct Motion
+{
+    float4 restMass, velocity, grip;
+};
+
+StructuredBuffer<Element> _Elements;
+StructuredBuffer<uint> _Starts, _Links;
+RWStructuredBuffer<float4> _Points, _Forces;
+RWStructuredBuffer<Motion> _Motion;
+uint _TetCount, _NodeCount;
+float _Dt, _Cycle, _Ramp, _Release, _Length, _Stretch, _MaxDragForce;
+float3 _Gravity, _Offset;
+float4 _Selected;
+bool _Manual, _Capture;
+
+// 每个四面体独占四个力槽，避免对共享节点做浮点原子加。
+[numthreads(64, 1, 1)]
+void Accumulate(uint id : SV_DispatchThreadID)
+{
+    if (id >= _TetCount) return;
+    Element e = _Elements[id];
+    uint4 n = e.nodes;
+    float3 a = _Points[n.x].xyz;
+    float volume = e.inv0.w;
+
+    // C# 按列上传初始逆矩阵，HLSL 构造函数按行填入，因此全程计算转置。
+    float3x3 invT = float3x3(e.inv0.xyz, e.inv1.xyz, e.inv2.xyz);
+    float3x3 dsT = float3x3(_Points[n.y].xyz - a, _Points[n.z].xyz - a, _Points[n.w].xyz - a);
+    float3x3 f = mul(invT, dsT);
+    float3x3 cof = float3x3(cross(f[1], f[2]), cross(f[2], f[0]), cross(f[0], f[1]));
+    float j = dot(f[0], cof[0]);
+    const float mu = 70, lambda = 140;
+    float3x3 p = mu * f + ((lambda + mu) * (j - 1) - mu) * cof;
+    float3x3 force = -volume * mul(transpose(invT), p);
+    float3 weight = _Gravity * (volume * 0.25);
+    uint start = id * 4;
+    _Forces[start] = float4(weight - (force[0] + force[1] + force[2]), 0);
+    _Forces[start + 1] = float4(weight + force[0], 0);
+    _Forces[start + 2] = float4(weight + force[1], 0);
+    _Forces[start + 3] = float4(weight + force[2], 0);
+}
+
+// 每个节点汇总相邻单元的力，积分后的位置缓冲区直接用于下一子步和实例绘制。
+[numthreads(64, 1, 1)]
+void Integrate(uint id : SV_DispatchThreadID)
+{
+    if (id >= _NodeCount) return;
+    Motion state = _Motion[id];
+    float3 rest = state.restMass.xyz;
+    if (rest.x == 0) return;
+    float4 pos = _Points[id];
+    if (!_Manual && rest.x == _Length && _Cycle < _Release)
+    {
+        if (_Cycle <= _Dt) state.grip.xyz = pos.xyz;
+        float load = smoothstep(0, _Ramp, _Cycle);
+        float3 basePos = lerp(state.grip.xyz, rest, load);
+        float s, c;
+        sincos(radians(120.0) * load, s, c);
+        pos.x = basePos.x + _Length * 0.35 * load * _Stretch;
+        pos.yz = float2(c * basePos.y - s * basePos.z, s * basePos.y + c * basePos.z);
+        state.velocity.xyz = 0;
+    }
+    else
+    {
+        float mass = state.restMass.w;
+        float3 force = 0;
+        for (uint k = _Starts[id]; k < _Starts[id + 1]; k++)
+            force += _Forces[_Links[k]].xyz;
+        if (_Manual && any(_Selected == (float)id))
+        {
+            if (_Capture) state.grip.xyz = pos.xyz;
+            float3 delta = state.grip.xyz + _Offset - pos.xyz;
+            const float stiffness = 80;
+            force += delta * min(stiffness, _MaxDragForce / max(length(delta), 1e-8))
+                - 2 * sqrt(stiffness * mass) * state.velocity.xyz;
+        }
+        state.velocity.xyz = (state.velocity.xyz + _Dt * force / mass) * exp(-3.2 * _Dt);
+        pos.xyz += _Dt * state.velocity.xyz;
+    }
+    _Motion[id] = state;
+    _Points[id] = pos;
+}
