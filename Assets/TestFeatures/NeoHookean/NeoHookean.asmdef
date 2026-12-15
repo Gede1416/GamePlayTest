@@ -1,0 +1,10 @@
+{
+    "name": "NeoHookean",
+    "references": [
+        "Unity.Entities",
+        "Unity.Collections",
+        "Unity.Mathematics",
+        "Unity.Burst"
+    ],
+    "allowUnsafeCode": true
+}
