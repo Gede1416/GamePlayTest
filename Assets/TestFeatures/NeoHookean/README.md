@@ -4,6 +4,10 @@
 
 **按 M 切换到手动模式**，按住鼠标左键拖动白色网格中的一小格。选中的四边形会变黄，松开后在重力和弹力作用下回摆。再按 M 恢复自动加载。空格暂停或继续。
 
+**调整生成尺寸**。两个场景都在 `NeoHookeanDemo` 组件里设置。**Grid Size** 的 X、Y、Z 分别是长度、高度、宽度方向的格数，每轴 1～64 格。**Cell Size** 是每格的本地边长，最小 0.1。修改后重新播放，或关闭再启用组件，即可重新生成。
+
+例如 `Grid Size = (20, 4, 8)`、`Cell Size = 0.25` 会生成长 5、高 1、宽 2 的软梁。只把边长改为 0.5，三个方向的尺寸都翻倍，表面仍有 544 格。增加格数会增加四面体数量，边长小于 0.25 时求解器会自动缩短积分步长。
+
 ![Unity 实测画面。约 1.94 秒时，蓝色左端固定，橙色右端保持拉伸和扭转，白线随材料弯曲。](Documentation~/loaded.png)
 
 *图为 Unity 相机在 1.94 秒时的输出。白线标记材料网格，颜色标记原始位置。判断受力大小不能只看颜色。*
@@ -765,13 +769,13 @@ Debug.Log($"节点 {nodes.Length}，四面体 {elements.Length}，渲染顶点 {
 
 ### 搭建场景
 
-1. 保留第 1～3 步的程序集、体积网格和 DOTS 求解器。在同一目录中加入 [GpuSoftBody.cs](GpuSoftBody.cs)、[NeoHookean.compute](NeoHookean.compute) 和 [InstancedGrid.cs](InstancedGrid.cs)。Unity 计算着色器的扩展名是 `.compute`。
+1. 保留第 1 步的程序集。第 2～5 步的手写示例使用固定尺寸，支持调节大小的版本请使用仓库里的 [Specimen.cs](Specimen.cs) 和 [NeoHookeanSystem.cs](NeoHookeanSystem.cs)。在同一目录中加入 [GpuSoftBody.cs](GpuSoftBody.cs)、[NeoHookean.compute](NeoHookean.compute) 和 [InstancedGrid.cs](InstancedGrid.cs)。Unity 计算着色器的扩展名是 `.compute`。
 2. 第 4、5 步的示例代码只包含 DOTS 版。换用仓库里的 [DeformationGrid.shader](DeformationGrid.shader) 和 [NeoHookeanDemo.cs](NeoHookeanDemo.cs)，它们同时支持两种场景。
 3. 将第 6 步的场景另存为 `NeoHookeanInstanced.unity`。保留 **Grid Shader** 和 **View**，把 `NeoHookean.compute` 拖到入口组件的 **Gpu Simulation**。将相机 X 坐标改为 `6.092547`，正交 Size 改为 `2.8`。原场景的 **Gpu Simulation** 留空。
 
 ### 跟踪一次物理更新
 
-初始化时，`GpuSoftBody` 从 DOTS 读出节点和四面体，建立每个节点相邻的四面体角点列表，上传到 GPU。固定步长为 0.02 秒时，每次 `FixedUpdate` 分成 8 个子步。每个子步依次执行两个内核。
+初始化时，`GpuSoftBody` 从 DOTS 读出节点和四面体，建立每个节点相邻的四面体角点列表，上传到 GPU。默认边长 0.25、固定步长 0.02 秒时，每次 `FixedUpdate` 分成 8 个子步。每个子步依次执行两个内核。
 
 1. **Accumulate** 每个线程处理一个四面体，按第 3 步的公式求新胡克弹性力，再把该单元的重力均分给四个角点。每个四面体独占四个力槽，相邻单元可以同时写入。
 2. **Integrate** 每个线程负责一个节点。自由节点沿相邻角点列表求和，再应用拖动力、阻尼并更新速度和位置。左端固定，自动加载时右端按时间拉伸和扭转。结果写回 `_Points`，供下一子步和绘制共用。
@@ -780,6 +784,6 @@ Debug.Log($"节点 {nodes.Length}，四面体 {elements.Length}，渲染顶点 {
 
 ### 验收
 
-- 播放后，左上角应显示 **GPU Compute** 和 **GPU Instancing**。表面实例数为 `2 × Width² + 4 × Columns × Width`。默认的 16 × 6 × 6 网格有 456 格，11 × 11 × 11 网格有 726 格。设备缺少计算着色器或实例化支持时，Console 会提示并回退到 DOTS 版。
+- 播放后，左上角应显示 **GPU Compute** 和 **GPU Instancing**。表面实例数为 `2 × (X × Y + X × Z + Y × Z)`。默认的 16 × 6 × 6 网格有 456 格，11 × 11 × 11 网格有 726 格。设备缺少计算着色器或实例化支持时，Console 会提示并回退到 DOTS 版。
 - 按 **M**，在靠近橙色端的一格内按住左键移动。格子的两个三角形应一起变黄，松手后高亮消失，梁继续回弹。按**空格**暂停或继续。
 - 只有按下鼠标时，CPU 才同步读回一次节点位置，按第 5.1 步做射线拾取。按住拖动时只更新选中的四个节点编号和位移，GPU 计算拉力。可在 `GpuSoftBody.ReadSurface` 设置断点验证读回次数。

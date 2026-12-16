@@ -39,10 +39,10 @@ namespace NeoHookean
             renderParams = new RenderParams(material) { layer = layer };
         }
 
-        internal void Draw(Transform owner, int selectedQuad)
+        internal void Draw(Transform owner, int selectedQuad, float diagonal)
         {
             // 给拉伸和下垂留出裁剪余量，避免为了求包围盒每帧回读节点。
-            float radius = 2f * Specimen.Length * math.cmax(math.abs((float3)owner.lossyScale));
+            float radius = 2f * diagonal * math.cmax(math.abs((float3)owner.lossyScale));
             renderParams.worldBounds = new Bounds(owner.position, Vector3.one * (2f * radius));
             renderParams.material.SetMatrix("_GridToWorld", owner.localToWorldMatrix);
             renderParams.material.SetFloat(SelectedCell, selectedQuad < 0 ? -1 : selectedQuad / 6);

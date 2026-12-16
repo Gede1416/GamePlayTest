@@ -9,7 +9,7 @@ namespace NeoHookean
         internal const float Ramp = 1.8f;
         internal const float Release = 2.3f;
         internal const float Period = 6f;
-        internal float Time;
+        internal float Time, Length, MaxStep;
     }
 
     struct LoadInput
@@ -51,7 +51,6 @@ namespace NeoHookean
         {
             const float Mu = 70f;
             const float Lambda = 140f;
-            const float MaxStep = 0.0025f;
             const float DragStiffness = 80f;
             const float MaxDragForce = 3f;
             internal float DeltaTime;
@@ -59,7 +58,7 @@ namespace NeoHookean
 
             void Execute(ref LoadCycle cycle, ref DynamicBuffer<Node> nodes, in DynamicBuffer<Tetrahedron> elements)
             {
-                int count = (int)math.ceil(DeltaTime / MaxStep);
+                int count = (int)math.ceil(DeltaTime / cycle.MaxStep);
                 float dt = DeltaTime / count;
                 for (int step = 0; step < count; step++)
                 {
@@ -67,7 +66,7 @@ namespace NeoHookean
                     if (cycle.Time >= LoadCycle.Period) cycle.Time -= LoadCycle.Period;
                     for (int i = 0; i < elements.Length; i++)
                         Accumulate(nodes, elements[i]);
-                    Integrate(nodes, cycle.Time, dt);
+                    Integrate(nodes, cycle.Time, dt, cycle.Length);
                 }
             }
 
@@ -99,7 +98,7 @@ namespace NeoHookean
                 d.Force += weight;
             }
 
-            void Integrate(DynamicBuffer<Node> nodes, float time, float dt)
+            void Integrate(DynamicBuffer<Node> nodes, float time, float dt, float length)
             {
                 float load = math.smoothstep(0f, LoadCycle.Ramp, time);
                 quaternion twist = quaternion.RotateX(math.radians(120f) * load);
@@ -108,12 +107,12 @@ namespace NeoHookean
                 {
                     ref Node node = ref nodes.ElementAt(i);
                     // 左端固定，右端拉伸并扭转。松开后右端也参与自由振动。
-                    if (!Control.Manual && node.Rest.x == Specimen.Length && time < LoadCycle.Release)
+                    if (!Control.Manual && node.Rest.x == length && time < LoadCycle.Release)
                     {
                         // 从当前下垂的位置重新夹持，避免切换模式或进入下一周期时瞬移。
                         if (time <= dt) node.GripOrigin = node.Position;
                         node.Position = math.rotate(twist, math.lerp(node.GripOrigin, node.Rest, load));
-                        node.Position.x += Specimen.Length * 0.35f * load;
+                        node.Position.x += length * 0.35f * load;
                         node.Velocity = 0f;
                     }
                     else if (node.Rest.x > 0f)

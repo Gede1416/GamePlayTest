@@ -20,9 +20,9 @@ namespace NeoHookean
             internal float4 RestMass, Velocity, Grip;
         }
 
-        const float MaxStep = 0.0025f;
         const int Threads = 64;
         readonly ComputeShader shader;
+        readonly float maxStep;
         readonly int accumulate, integrate;
         readonly GraphicsBuffer elements, forces, starts, links, motion;
         readonly Vector4[] positions;
@@ -30,8 +30,9 @@ namespace NeoHookean
         bool captureGrip;
         internal GraphicsBuffer Points { get; }
 
-        internal GpuSoftBody(ComputeShader source, DynamicBuffer<Node> nodes, DynamicBuffer<Tetrahedron> tets)
+        internal GpuSoftBody(ComputeShader source, Specimen specimen, DynamicBuffer<Node> nodes, DynamicBuffer<Tetrahedron> tets)
         {
+            maxStep = specimen.MaxStep;
             shader = UnityEngine.Object.Instantiate(source);
             accumulate = shader.FindKernel("Accumulate");
             integrate = shader.FindKernel("Integrate");
@@ -40,7 +41,7 @@ namespace NeoHookean
             for (int i = 0; i < nodes.Length; i++)
             {
                 Node n = nodes[i];
-                positions[i] = new float4(n.Position, n.Rest.x / Specimen.Length);
+                positions[i] = new float4(n.Position, n.Rest.x / specimen.Size.x);
                 states[i].RestMass = new float4(n.Rest, n.Mass);
                 states[i].Velocity = new float4(n.Velocity, 0f);
                 states[i].Grip = new float4(n.GripOrigin, 0f);
@@ -76,7 +77,7 @@ namespace NeoHookean
             forces = new GraphicsBuffer(GraphicsBuffer.Target.Structured, corners.Length, 16);
             shader.SetInt("_NodeCount", nodes.Length);
             shader.SetInt("_TetCount", tets.Length);
-            shader.SetFloat("_Length", Specimen.Length);
+            shader.SetFloat("_Length", specimen.Size.x);
             shader.SetFloat("_Ramp", LoadCycle.Ramp);
             shader.SetFloat("_Release", LoadCycle.Release);
             shader.SetBuffer(accumulate, "_Elements", elements);
@@ -91,7 +92,7 @@ namespace NeoHookean
 
         internal float Step(float deltaTime, LoadInput input, float stretch, float maxDragForce)
         {
-            int count = Mathf.CeilToInt(deltaTime / MaxStep);
+            int count = Mathf.CeilToInt(deltaTime / maxStep);
             float dt = deltaTime / count;
             shader.SetFloat("_Dt", dt);
             shader.SetFloat("_Stretch", stretch);

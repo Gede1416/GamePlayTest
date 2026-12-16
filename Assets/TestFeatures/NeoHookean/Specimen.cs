@@ -5,34 +5,46 @@ using UnityEngine;
 
 namespace NeoHookean
 {
-    static class Specimen
+    sealed class Specimen
     {
-        const int Columns = 16;
-        const int Width = 6;
-        const int Row = Columns + 1;
-        const int Layer = Row * (Width + 1);
-        const float Spacing = 0.25f;
-        internal const float Length = Columns * Spacing;
+        readonly int Columns, Height, Width, Row, Layer;
+        readonly float Spacing;
+        internal Vector3 Size { get; }
+        internal float MaxStep { get; }
 
-        internal static Entity Create(EntityManager manager)
+        internal Specimen(Vector3Int gridSize, float cellSize)
+        {
+            Columns = gridSize.x;
+            Height = gridSize.y;
+            Width = gridSize.z;
+            Row = Columns + 1;
+            Layer = Row * (Height + 1);
+            Spacing = cellSize;
+            Size = (Vector3)gridSize * cellSize;
+            // 小格的节点质量随边长的三次方减小，拖动弹簧需要更短的积分步长。
+            MaxStep = 0.0025f * math.pow(math.min(1f, cellSize / 0.25f), 1.5f);
+        }
+
+        internal Entity Create(EntityManager manager)
         {
             var body = manager.CreateEntity(typeof(LoadCycle), typeof(Node), typeof(Tetrahedron));
+            manager.SetComponentData(body, new LoadCycle { Length = Size.x, MaxStep = MaxStep });
             var nodes = manager.GetBuffer<Node>(body);
             var elements = manager.GetBuffer<Tetrahedron>(body);
             nodes.ResizeUninitialized(Layer * (Width + 1));
-            elements.EnsureCapacity(Columns * Width * Width * 6);
+            elements.EnsureCapacity(Columns * Height * Width * 6);
 
             for (int z = 0; z <= Width; z++)
-            for (int y = 0; y <= Width; y++)
+            for (int y = 0; y <= Height; y++)
             for (int x = 0; x <= Columns; x++)
             {
-                float3 rest = Spacing * new float3(x, y - Width / 2f, z - Width / 2f);
+                float3 rest = Spacing * new float3(x, y - Height / 2f, z - Width / 2f);
                 nodes[x + y * Row + z * Layer] = new Node { Rest = rest, Position = rest };
             }
 
             // 沿每格的同一条体对角线切成六个四面体，相邻格共用面上的对角线。
             for (int z = 0; z < Width; z++)
-            for (int y = 0; y < Width; y++)
+            for (int y = 0; y < Height; y++)
             for (int x = 0; x < Columns; x++)
             {
                 int a = x + y * Row + z * Layer;
@@ -59,17 +71,17 @@ namespace NeoHookean
         }
 
         // 六个面分别建顶点，保留棱边法线。渲染顶点只保存到物理节点的映射。
-        internal static int[] BuildSurface(Mesh mesh)
+        internal int[] BuildSurface(Mesh mesh)
         {
             var indices = new List<int>();
             var uv = new List<Vector3>();
             var triangles = new List<int>();
-            Face(0, Layer, Row, Width, Width);
-            Face(Columns, Row, Layer, Width, Width);
+            Face(0, Layer, Row, Width, Height);
+            Face(Columns, Row, Layer, Height, Width);
             Face(0, 1, Layer, Columns, Width);
-            Face(Width * Row, Layer, 1, Width, Columns);
-            Face(0, Row, 1, Width, Columns);
-            Face(Width * Layer, 1, Row, Columns, Width);
+            Face(Height * Row, Layer, 1, Width, Columns);
+            Face(0, Row, 1, Height, Columns);
+            Face(Width * Layer, 1, Row, Columns, Height);
             mesh.vertices = new Vector3[indices.Count];
             mesh.SetUVs(0, uv);
             mesh.SetTriangles(triangles, 0);

@@ -10,8 +10,14 @@ namespace NeoHookean
         [SerializeField] Shader gridShader;
         [SerializeField] Camera view;
         [SerializeField, Tooltip("指定后使用 GPU 求解和单格实例化，留空使用 DOTS 求解")] ComputeShader gpuSimulation;
+        [SerializeField, Tooltip("生成格数。X 为长度，Y 为高度，Z 为宽度，每轴 1～64 格，重新启用时生效")]
+        Vector3Int gridSize = new Vector3Int(16, 6, 6);
+        [SerializeField, Tooltip("每格边长，单位为 Unity 本地单位，最小 0.1，重新启用时生效")]
+        float cellSize = 0.25f;
         [SerializeField, Tooltip("手动模式下按住鼠标左键拖动一格，M 切换自动演示")] bool manualMode;
         [SerializeField, Range(0f, 0.2f), Tooltip("项目重力的倍率。软梁默认使用十分之一重力")] float gravityScale = 0.1f;
+        float diagonal;
+        Vector2 viewExtents;
         World world;
         NeoHookeanSystem solver;
         LoadInput input;
@@ -29,13 +35,22 @@ namespace NeoHookean
         float cycleTime;
         bool paused;
 
+        void OnValidate()
+        {
+            gridSize.Clamp(Vector3Int.one, Vector3Int.one * 64);
+            cellSize = Mathf.Max(0.1f, cellSize);
+        }
+
         void OnEnable()
         {
             world = new World("Neo-Hookean");
-            body = Specimen.Create(world.EntityManager);
+            var specimen = new Specimen(gridSize, cellSize);
+            Vector3 size = specimen.Size;
+            diagonal = size.magnitude;
+            body = specimen.Create(world.EntityManager);
             surface = new Mesh { name = "Neo-Hookean Surface" };
             surface.MarkDynamic();
-            surfaceNodes = Specimen.BuildSurface(surface);
+            surfaceNodes = specimen.BuildSurface(surface);
             vertices = new Vector3[surfaceNodes.Length];
             triangles = surface.triangles;
             selectedQuad = -1;
@@ -45,7 +60,7 @@ namespace NeoHookean
             if (gpuSimulation && SystemInfo.supportsInstancing && SystemInfo.supportsComputeShaders)
             {
                 var manager = world.EntityManager;
-                gpu = new GpuSoftBody(gpuSimulation, manager.GetBuffer<Node>(body, true),
+                gpu = new GpuSoftBody(gpuSimulation, specimen, manager.GetBuffer<Node>(body, true),
                     manager.GetBuffer<Tetrahedron>(body, true));
                 instances = new InstancedGrid(surface, triangles, surfaceNodes, gpu.Points, material, gameObject.layer);
             }
@@ -56,6 +71,14 @@ namespace NeoHookean
                 highlights = new Color32[vertices.Length];
                 surface.colors32 = highlights;
             }
+            // 按拉伸后的长度和截面对角线取景，给扭转和下垂留出空间。
+            float halfLength = size.x * 1.35f * 0.5f;
+            float radius = new Vector2(size.y, size.z).magnitude * 0.5f;
+            Vector3 axis = view.transform.InverseTransformDirection(transform.right);
+            viewExtents.x = Mathf.Max(3.7f, (Mathf.Abs(axis.x) * halfLength + radius) * 1.1f);
+            viewExtents.y = Mathf.Max(instances != null ? 2.8f : 2.35f, (Mathf.Abs(axis.y) * halfLength + radius) * 1.25f);
+            view.transform.position = transform.TransformPoint(Vector3.right * halfLength)
+                - view.transform.forward * Mathf.Max(10f, diagonal * 2f);
             paused = false;
         }
 
@@ -94,10 +117,10 @@ namespace NeoHookean
 
         void LateUpdate()
         {
+            view.orthographicSize = Mathf.Max(viewExtents.y, viewExtents.x / view.aspect);
             if (instances != null)
             {
-                view.orthographicSize = Mathf.Max(2.8f, 3.8f / view.aspect);
-                instances.Draw(transform, selectedQuad);
+                instances.Draw(transform, selectedQuad, diagonal);
                 return;
             }
             var manager = world.EntityManager;
@@ -108,7 +131,6 @@ namespace NeoHookean
             surface.vertices = vertices;
             surface.RecalculateNormals();
             surface.RecalculateBounds();
-            view.orthographicSize = Mathf.Max(2.35f, 3.7f / view.aspect);
             Graphics.DrawMesh(surface, transform.localToWorldMatrix, material, gameObject.layer);
         }
 
